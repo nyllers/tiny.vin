@@ -255,16 +255,29 @@ function isValidHostname(hostname) {
   return Boolean(hostname) && (hostname.includes(".") || hostname === "localhost");
 }
 
+// A response meaning "there's a site here, it just won't show an automated
+// visitor the page": rate limiting, or a bot-check challenge (Vercel and
+// Cloudflare both label theirs). We don't try to get past these - whoever
+// clicks the short link passes the check in their own browser - but they
+// mustn't count as a dead link.
+function isBlockedForBots(response) {
+  return (
+    response.status === 429 ||
+    response.headers.get("x-vercel-mitigated") === "challenge" ||
+    response.headers.get("cf-mitigated") === "challenge"
+  );
+}
+
 async function urlExists(url) {
   const headers = { "user-agent": "Mozilla/5.0 (compatible; TinyVINBot/1.0; +https://tiny.vin)" };
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const headResponse = await fetch(url, { method: "HEAD", redirect: "follow", headers, signal: controller.signal });
-    if (headResponse.ok) return true;
+    if (headResponse.ok || isBlockedForBots(headResponse)) return true;
 
     const getResponse = await fetch(url, { method: "GET", redirect: "follow", headers, signal: controller.signal });
-    return getResponse.ok;
+    return getResponse.ok || isBlockedForBots(getResponse);
   } catch {
     return false;
   } finally {

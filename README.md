@@ -87,6 +87,10 @@ curl -X POST https://tiny.vin/api/emails \
 
 `alias` is optional — omit it for a random 8-character one, the same idea as leaving off `path`/`subdomain` for URLs. On success the response is `201 Created` with a JSON body (`{"alias", "destination", "verified"}` — see "E-mail redirects" above for what `verified` means and why Cloudflare credentials are required for this to work at all). `GET /api/emails` (list) and `DELETE /api/emails/<alias>` stay session-only, same as the equivalent URL endpoints - only creation is exposed to API keys.
 
+## Checking that a link exists
+
+Before creating a redirect, `validateUrl` checks that the address answers (`urlExists`: a `HEAD`, then a `GET`). Sites with bot protection refuse that check even though the page is fine — Vercel's and Cloudflare's challenges answer `429`/`403` to anything that isn't a real browser — so rate limiting (`429`) and responses labelled as a bot challenge (`x-vercel-mitigated: challenge` or `cf-mitigated: challenge`) count as "exists". Nothing tries to get past the challenge; whoever follows the short link passes it in their own browser. Everything else that isn't a success (`404`, `410`, `5xx`, an ordinary `403`, unknown hosts, timeouts) is still rejected. The trade-off is that on a site that challenges every request, a mistyped path is accepted too. Such pages also have no readable `<title>`, so the card gets the path-based fallback title.
+
 ## Subdomains
 
 In addition to path-based short URLs (`tiny.vin/<code>`), a URL can also get a subdomain-based one (`<name>.tiny.vin`) via the "Add subdomain" button on each card. `aliases.kind` (`'generated-path'`, `'custom-path'`, `'subdomain'`, or `'email'` — the first two distinguish an auto-generated code from a user-chosen pathname) distinguishes them, and `(code, kind)` is a unique constraint (not the primary key — see "Destinations and aliases" below), so the same string can be used as a path and a subdomain independently.

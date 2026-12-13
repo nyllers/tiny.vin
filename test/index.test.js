@@ -528,3 +528,57 @@ test("formatShortUrl", async (t) => {
     assert.equal(formatShortUrl("custom", "custom-path"), "tiny.vin/custom");
   });
 });
+
+test("adding a link to a site that blocks automated visitors", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const env = { SESSION_SECRET: "test-secret", DB: createTestDb() };
+  const cookie = (await createSessionCookie({ email: "me@example.com", name: "Me" }, env.SESSION_SECRET)).split(";")[0];
+  const create = (value) =>
+    worker.fetch(
+      new Request("https://tiny.vin/api/redirects", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ value }),
+      }),
+      env,
+      {}
+    );
+  const answerWith = (status, headers = {}) => {
+    globalThis.fetch = async () => new Response("<title>Vercel Security Checkpoint</title>", { status, headers });
+  };
+
+  await t.test("a bot-check challenge is accepted, without taking the checkpoint's title", async () => {
+    answerWith(429, { "x-vercel-mitigated": "challenge" });
+    const url = "https://shop.example.com/christmas/angel-bell/?utm_source=facebook&utm_term=A+%7C+B";
+    const response = await create(url);
+    assert.equal(response.status, 201);
+
+    const row = env.DB.sqlite.prepare("SELECT title FROM destinations WHERE original_url = ?").get(url);
+    assert.equal(row.title, "angel-bell");
+  });
+
+  await t.test("plain rate limiting and a Cloudflare challenge are accepted too", async () => {
+    answerWith(429);
+    assert.equal((await create("https://busy.example.com/some-page")).status, 201);
+    answerWith(403, { "cf-mitigated": "challenge" });
+    assert.equal((await create("https://guarded.example.com/other-page")).status, 201);
+  });
+
+  await t.test("real dead links are still rejected", async () => {
+    for (const status of [404, 410, 500, 503, 403]) {
+      answerWith(status);
+      const response = await create(`https://dead.example.com/page-${status}`);
+      assert.equal(response.status, 400, `HTTP ${status}`);
+      assert.match((await response.json()).error, /couldn't find a live webpage/);
+    }
+
+    globalThis.fetch = async () => {
+      throw new Error("getaddrinfo ENOTFOUND");
+    };
+    assert.equal((await create("https://nowhere.example.com/page")).status, 400);
+  });
+});
